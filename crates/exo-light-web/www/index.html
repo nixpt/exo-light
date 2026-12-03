@@ -1,0 +1,101 @@
+<!doctype html>
+<!--
+  exo-light-web harness. Interactive: pick a sample, tick grants, run.
+  ?auto runs the fixed scenario set and puts the results on
+  window.__exoLightResults (what scripts/browser_test.py reads).
+  Expects ./pkg/ (wasm-bindgen --target web output) and ./samples/ beside it;
+  scripts/browser-test.sh stages both.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>exo-light-web — capsules with real grants</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+  pre { background: #f4f4f4; padding: .6rem; white-space: pre-wrap; }
+  .denied { color: #a00; }
+  label { display: block; }
+</style>
+</head>
+<body>
+<h1>exo-light-web</h1>
+<p>A capsule requests capabilities; you grant a subset; only granted calls reach a handler.</p>
+<p>
+  <select id="sample"></select>
+  <button id="run">Run</button>
+  <span id="version"></span>
+</p>
+<fieldset><legend>Requested capabilities (tick to grant)</legend><div id="grants"></div></fieldset>
+<h3>Output</h3><pre id="output"></pre>
+<h3>Denied</h3><pre id="denied" class="denied"></pre>
+<h3>Files after the run</h3><pre id="files"></pre>
+<script type="module">
+import init, { run_capsule, inspect_capsule, version } from "./pkg/exo_light_web.js";
+
+const SAMPLES = ["wordcount", "report", "passwd"];
+
+async function load(name) {
+  const base = `./samples/${name}/`;
+  const [spec, files, blob] = await Promise.all([
+    fetch(base + "spec.json").then(r => r.json()),
+    fetch(base + "files.json").then(r => r.json()),
+    fetch(base + "capsule.cvm1").then(r => r.arrayBuffer()).then(b => new Uint8Array(b)),
+  ]);
+  return { spec, files, blob };
+}
+
+function run(s, grants, extra = {}) {
+  return run_capsule({ spec: s.spec, blob: s.blob, grants, files: s.files, ...extra });
+}
+
+async function auto() {
+  const s = Object.fromEntries(await Promise.all(SAMPLES.map(async n => [n, await load(n)])));
+  const scenarios = [
+    ["wordcount, read granted", "wordcount", ["io.file.read:/data/in"]],
+    ["wordcount, nothing granted", "wordcount", []],
+    ["report, read + write granted", "report", ["io.file.read:/data/in", "io.file.write:/data/out"]],
+    ["report, read only", "report", ["io.file.read:/data/in"]],
+    ["passwd, read /data/in granted", "passwd", ["io.file.read:/data/in"]],
+    ["passwd, also grants /etc (not requested)", "passwd", ["io.file.read:/data/in", "io.file.read:/etc"]],
+  ];
+  const results = scenarios.map(([title, name, grants]) => ({ title, grants, result: run(s[name], grants) }));
+  window.__exoLightResults = {
+    version: version(),
+    inspect: Object.fromEntries(SAMPLES.map(n => [n, inspect_capsule(s[n].blob)])),
+    results,
+  };
+  document.getElementById("output").textContent = JSON.stringify(window.__exoLightResults, null, 2);
+}
+
+async function interactive() {
+  const sel = document.getElementById("sample");
+  for (const n of SAMPLES) sel.add(new Option(n, n));
+  let current;
+  async function pick() {
+    current = await load(sel.value);
+    const box = document.getElementById("grants");
+    box.replaceChildren(...current.spec.capabilities.map(c => {
+      const l = document.createElement("label");
+      l.innerHTML = `<input type="checkbox" checked> <code></code>`;
+      l.querySelector("code").textContent = c;
+      l.querySelector("input").value = c;
+      return l;
+    }));
+  }
+  sel.onchange = pick;
+  document.getElementById("run").onclick = () => {
+    const grants = [...document.querySelectorAll("#grants input:checked")].map(i => i.value);
+    const r = run(current, grants);
+    document.getElementById("output").textContent = r.output + (r.error ? `\n[error] ${r.error}` : "");
+    document.getElementById("denied").textContent = r.denied.map(d => `${d.cap}: ${d.detail}`).join("\n");
+    document.getElementById("files").textContent = JSON.stringify(r.files, null, 2);
+  };
+  await pick();
+}
+
+await init();
+document.getElementById("version").textContent = `v${version()}`;
+if (new URLSearchParams(location.search).has("auto")) await auto(); else await interactive();
+</script>
+</body>
+</html>

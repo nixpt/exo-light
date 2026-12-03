@@ -1,0 +1,11 @@
+; LiteVM v0.1 golden-path reference capsule.
+; Proves: execution (PRINT → VM output) + capability semantics (a declared,
+; host-granted io.file.write scoped to /tmp). The SAME bytes must run
+; standalone (exo-light), orchestrated (exosphere), hardened (nakshatra).
+PUSH_STR "LITEVM-GOLDEN: capsule alive"
+PRINT
+PUSH_STR "/tmp/litevm-golden.txt"
+PUSH_STR "LITEVM-GOLDEN v0.1 wrote this via io.file.write:/tmp"
+CAP_CALL "io.file.write:/tmp" 2
+PRINT
+HALT

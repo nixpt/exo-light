@@ -1,0 +1,43 @@
+# Deliberately excluded from the exo-light workspace (see the root
+# Cargo.toml's `exclude`): this crate is its own resolution root, so building
+# it for wasm32 never unifies in exo-light's native default features (wasmtime,
+# libpipewire). The empty [workspace] table stops cargo's ancestor search
+# here; without it cargo walks up to the root workspace and refuses to build
+# an excluded package. Same shape as crush-ast's crates/crush-web.
+[workspace]
+
+[package]
+name = "exo-light-web"
+# Not inherited: this crate has its own (empty) workspace, so it cannot read
+# the root [workspace.package] version that bump-version owns.
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Run exo-light CVM1 capsules in the browser with real capability grants over an in-memory filesystem"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# exo-light's crush-vm path only: no wasmtime, no subprocess arm, no
+# libpipewire. Enforcement is exo-light's own (CapabilitySet → CrushCapEnforcer
+# → host handlers + crush-vm's native manifest gate); this crate adds no
+# permission logic of its own.
+exo-light = { path = "../exo-light", default-features = false, features = ["crush-vm"] }
+capsule-contract = { path = "../capsule-contract" }
+# Same version and feature choice as exo-light (no ONNX Runtime, no plugins).
+crush-vm = { version = "0.7", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+# Pinned exactly: the generated JS glue must match the wasm-bindgen CLI that
+# post-processes the .wasm (`wasm-bindgen --version` must print the same).
+wasm-bindgen = "=0.2.126"
+serde-wasm-bindgen = "0.6"
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1

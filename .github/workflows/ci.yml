@@ -1,0 +1,202 @@
+# ci — build + test on every push and PR.
+#
+# ── The crush-vm dependency (resolved 2026-08-25, EXOLIGHT-2) ───────────────
+#
+# This file used to carry a sibling `nixpt/crush-ast` checkout, because
+# `crates/exo-light` reached crush-vm through a relative peer path-dep
+# (`../../../crush-ast/crates/crush-vm`) that a bare clone could not even
+# RESOLVE — it failed at `cargo metadata`, before any compilation.
+#
+# That is gone. `crush-vm 0.3.6` was published to crates.io (s441) and the
+# manifest now depends on the registry version, so this repo builds from
+# nothing but itself. The earlier note that "the crates.io crush-vm is a
+# DOWNGRADE, the index has 0.2.0 and 0.3.0 only" was true when written and is
+# no longer: 0.3.6 is published and is what the manifest pins.
+#
+# Why 0.3.6 specifically and not `"0.3"`: the published 0.3.0 has NO [features]
+# table at all, so `crush-vm?/native-plugins` fails to resolve outright, and
+# `default-features = false` becomes a no-op that drags ort (ONNX Runtime) into
+# a capsule sandbox. Verified by trying it. Do not widen this to `"0.3"`.
+#
+# EXOLIGHT-16 (2026-10-16): now `"0.6"`. Every 0.6.x has the [features] table,
+# and crush-vm 0.5 removed ort outright. The caret is deliberate: an embedder
+# that `[patch.crates-io]`es crush-vm to its own path copy (surfer-browser)
+# needs any 0.6.x to satisfy it — see README "Embedding".
+
+# ── Formerly known-red (EXOLIGHT-4) ─────────────────────────────────────────
+#
+# The `workspace` job's test step shipped RED by ratified decision (captain,
+# 2026-08-25): two CVM1 tests asserted VM output without io.print's trailing
+# newline. Fixed 2026-10-07 — crush-vm's io_print::format_io_print_line is
+# the single source of truth for that newline, and the assertions now expect
+# it. The suite is green; a red test step is a real regression again.
+
+# ── Why there is no dev-nightly.yml ─────────────────────────────────────────
+#
+# The fleet-standard kit includes a third workflow that force-moves a floating
+# `nightly` tag on every push to a `dev` integration branch. exo-light has no
+# `dev` branch — `git branch -r` shows only master plus task branches — so that
+# workflow would trigger on a branch that does not exist. Installing one is not
+# harmless: squadron/bin/bump-version's own header documents bro-cli shipping a
+# release.yml keyed to `main` in a master-default repo, where the job simply
+# never fired and nobody noticed for months. If exo-light ever adopts a `dev`
+# integration branch, copy checkstand's dev-nightly.yml then.
+
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  # The one job that builds from nothing but this repo.
+  #
+  # capsule-contract is the capability contract crate — zero dependencies by design,
+  # MIT OR Apache-2.0, the surface a third party integrates against. But you
+  # cannot `cd crates/capsule-contract && cargo check` from a bare clone:
+  # cargo walks up, finds the root workspace, and loads EVERY member manifest,
+  # including exo-light's crush-vm path-dep. Copying the crate out detaches it
+  # (no parent Cargo.toml at the destination), which is what actually proves
+  # the zero-dependency claim — no sibling checkout, no system libraries, no
+  # network beyond the toolchain. Verified locally: 15 tests, green.
+  #
+  # The copy is a workaround and tracked as EXOLIGHT-3; it should disappear
+  # along with the sibling checkout below once EXOLIGHT-2 lands.
+  contract:
+    name: capsule-contract (standalone, zero deps)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      # -L dereferences the LICENSE-* symlinks (they point at the repo root,
+      # which the copy leaves behind). The copy also has no workspace root
+      # to inherit `version.workspace = true` from, so pin the workspace's
+      # version into it — without this the job had been red on master since
+      # [workspace.package] landed.
+      - name: Detach capsule-contract from the workspace
+        run: |
+          cp -rL crates/capsule-contract "${RUNNER_TEMP}/capsule-contract"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test -n "${version}"
+          sed -i "s/^version.workspace = true$/version = \"${version}\"/" "${RUNNER_TEMP}/capsule-contract/Cargo.toml"
+          grep -n '^version' "${RUNNER_TEMP}/capsule-contract/Cargo.toml"
+
+      - name: Build
+        working-directory: ${{ runner.temp }}/capsule-contract
+        run: cargo build
+
+      - name: Test
+        working-directory: ${{ runner.temp }}/capsule-contract
+        run: cargo test
+
+      - name: Assert the dependency table is still empty
+        working-directory: ${{ runner.temp }}/capsule-contract
+        # The zero-dependency stance is a licensing and adoption invariant, not
+        # a preference (see .dejavue/invariants.md). Cargo will happily build a
+        # crate that grew a dependency, so the invariant needs its own check.
+        # Anything but the root package in the metadata graph is a violation.
+        run: |
+          deps=$(cargo metadata --format-version 1 \
+                 | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["packages"]))')
+          echo "packages in capsule-contract's resolved graph: ${deps}"
+          if [ "${deps}" != "1" ]; then
+            echo "::error::capsule-contract must have ZERO dependencies; resolved graph has ${deps} packages"
+            cargo tree
+            exit 1
+          fi
+
+  workspace:
+    name: workspace
+    runs-on: ubuntu-latest
+    steps:
+      # One checkout. crush-vm comes from crates.io (EXOLIGHT-2, s441), so
+      # this repo builds from nothing but itself — no sibling peer checkout,
+      # no token, no box-local path.
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The `av` feature is ON by default and links libpipewire through
+      # pipewire-sys, which runs bindgen — so this needs the dev headers,
+      # pkg-config, and libclang. It is the only bindgen requirement in the
+      # tree; hw.camera's V4L2 backend is hand-rolled on libc::ioctl
+      # specifically to avoid adding a second one.
+      - name: Install av-feature build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libpipewire-0.3-dev libclang-dev
+
+      - name: Check
+        run: cargo check --workspace
+
+      - name: Test
+        run: cargo test --workspace
+
+  # EXOLIGHT-1: every advertised feature combination builds. Before this job
+  # the `[features]` table advertised `--no-default-features` (53 errors) and
+  # `--features crush-vm` (17) configurations that did not compile. None of
+  # these combinations enables `av`, so this job needs no libpipewire; the
+  # default-features build (which does) is the `workspace` job above.
+  features:
+    name: feature matrix (+ wasm32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Check --no-default-features
+        run: cargo check -p exo-light --no-default-features
+
+      - name: Check --no-default-features --features crush-vm
+        run: cargo check -p exo-light --no-default-features --features crush-vm
+
+      - name: Check --no-default-features --features wasm
+        run: cargo check -p exo-light --no-default-features --features wasm
+
+      # The browser capsule runner's build shape: crush-vm only, no host
+      # process, no Unix socket.
+      - name: Check wasm32-unknown-unknown, crush-vm only
+        run: cargo check --target wasm32-unknown-unknown -p exo-light --no-default-features --features crush-vm
+
+      # A compiled-out backend must refuse its format at spawn, loudly.
+      - name: Test the compiled-out refusals
+        run: cargo test -p exo-light --no-default-features
+
+  # EXOLIGHT-9: the browser capsule runner. Its own resolution root (excluded
+  # from the workspace), so it is built and tested from its own directory.
+  # The Chromium step is the one that matters: native tests cannot see
+  # wasm32-only behaviour (it caught `Path::is_absolute` being false for
+  # every path on wasm32-unknown-unknown, which no native test could).
+  web:
+    name: exo-light-web (native tests + headless Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Native tests (grant / deny / scope)
+        working-directory: crates/exo-light-web
+        run: cargo test
+
+      - name: Sample blobs match their source
+        run: crates/exo-light-web/scripts/build-samples.sh --check
+
+      # The CLI must match the crate's exact `wasm-bindgen = "=X"` pin.
+      - name: Install the matching wasm-bindgen CLI
+        run: |
+          v=$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' crates/exo-light-web/Cargo.toml)
+          cargo install wasm-bindgen-cli --version "${v}" --locked
+
+      - name: Install Playwright + Chromium
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run the samples in headless Chromium
+        run: crates/exo-light-web/scripts/browser-test.sh

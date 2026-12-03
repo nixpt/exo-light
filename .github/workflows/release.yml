@@ -1,0 +1,55 @@
+name: release
+
+# Bumps the workspace version on a push to master (i.e. after a merge), then
+# tags vX.Y.Z. Bump logic lives in scripts/bump-version.sh (installed by
+# squadron/bin/bump-version --install) so it runs standalone in CI with no
+# squadron/bin on PATH.
+#
+# GATED (s441, local divergence from the installed template): the script now
+# releases ONLY when there is a feat:, fix:, or breaking commit since the last
+# tag. docs/chore/test/ci/refactor/style/build pushes are a no-op.
+#
+# Why: the template defaults `bump` to "patch" unconditionally, so EVERY push
+# minted a tag. This repo went v0.2.0 -> v0.2.1 -> v0.2.2 inside an hour on a
+# .gitignore commit and a docs commit, neither observable by a consumer. On a
+# repo about to go public that is worse than useless — it implies releases
+# carrying nothing and buries the tags that matter.
+#
+# ⚠ Re-running `bump-version --install` here will OVERWRITE scripts/bump-
+# version.sh and silently restore tag-on-every-push. Re-apply the gate, or
+# upstream it into squadron/bin/bump-version first.
+#
+# branches/BUMPVER_MAIN_BRANCH below are this repo's ACTUAL default branch,
+# detected at install time (not hardcoded 'main' — see squadron/bin/bump-
+# version's detect_default_branch(); a repo whose default is master got a
+# release job that could never fire on a real push before this).
+#
+# Loop-safe: pushes made with the default GITHUB_TOKEN do NOT trigger new
+# workflow runs (a deliberate GitHub behavior), so the bump commit won't
+# recurse. The commit message also carries [skip ci].
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    if: github.actor != 'exo-light-release'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history + tags are needed for `git describe`
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: hashFiles('Cargo.toml') != ''
+      - name: bump + tag + push
+        env:
+          BUMPVER_MAIN_BRANCH: master
+          BUMPVER_GIT_USER: exo-light-release
+          BUMPVER_GIT_EMAIL: release@exo-light.local
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} # so `gh release create` inside the script authenticates
+        run: ./scripts/bump-version.sh

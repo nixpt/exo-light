@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/capsule-contract", "crates/exo-light"]
+# The browser capsule runner is its own resolution root (an empty [workspace]
+# in its manifest), so its wasm32 build never inherits feature requests from
+# the native members — the same pattern as crush-ast's crush-web.
+exclude = ["crates/exo-light-web"]
+
+# One version for the whole workspace. This is `bump-version`'s first-choice
+# version surface (`scripts/bump-version.sh` + `.github/workflows/release.yml`)
+# — before it existed the tool had nothing to read and refused to act. Every
+# member inherits it via `version.workspace = true`; don't hand-edit either
+# side. See CHANGELOG.md for why the baseline is 0.2.0.
+[workspace.package]
+version = "0.4.1"

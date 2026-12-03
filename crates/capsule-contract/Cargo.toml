@@ -1,0 +1,14 @@
+[package]
+name = "capsule-contract"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Shared capsule capability contract — one Capability model, many enforcement backends"
+
+[lib]
+name = "capsule_contract"
+
+# INTENTIONALLY zero dependencies. The contract is pure types + the Enforcer
+# seam; backend crates (wasmtime, crush-vm, and later the nakshatra kernel)
+# depend on THIS crate, never the reverse.
+[dependencies]

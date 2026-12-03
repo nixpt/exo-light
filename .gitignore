@@ -1,0 +1,72 @@
+target/
+Cargo.lock
+
+# dejavue: local-only artifacts
+.dejavue/fts.db
+.dejavue/*.tmp
+.dejavue/.first-use
+.dejavue/ingested.lock
+.dejavue/.locks/
+.dejavue/embeddings.jsonl
+.dejavue/embedder_circuit.json
+.dejavue/timeline.jsonl.bak-*
+
+# .jagent: the planning board and tickets ARE committed; runtime databases,
+# caches, sockets and MCP server configs are local-only — the latter carry
+# live per-worktree secrets.
+#
+# Note the glob is `*mcp*.json`, deliberately broader than the `*.mcp.json`
+# most fleet repos still use. That narrower form does NOT match
+# `mcp_servers.json`, which can hold credentials. Do not narrow it back.
+.jagent/*.db
+.jagent/*.db-shm
+.jagent/*.db-wal
+.jagent/*.db-journal
+.jagent/*.lock
+.jagent/*.sock
+.jagent/cache/
+.jagent/mcp/
+.jagent/*mcp*.json
+
+# Agent-worktree dev config: fleet-internal dispatch scaffolding, never part
+# of this project. A root .mcp.json and a whole .dispatch/ persona bundle were
+# committed alongside real files in water-spider and had to be removed after
+# the fact.
+/.mcp.json
+/.dispatch/
+/.claude/
+.claude/settings.local.json
+
+# khukuri audit records — they carry redacted secret references and hash
+# digests of matched tokens. khukuri auto-writes .khukuri/.gitignore covering
+# audit/, and this box has .khukuri/ in a GLOBAL gitignore, but a global entry
+# is box-local: a fresh clone elsewhere would not have it. Explicit here
+# because this repo is public.
+.khukuri/
+
+# Literal-name artifact from an unexpanded env var in the dispatch tooling —
+# a real SQLite DB lands in the worktree root as `${SECURE_ENV_DB_PATH}`.
+${SECURE_ENV_DB_PATH}*
+
+# Generic secret-shaped files — defense in depth, not a substitute for not
+# committing secrets in the first place.
+*.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+credentials*.json
+.netrc
+secrets.json
+*.secret
+
+# Editor / OS noise
+*.swp
+*.swo
+*~
+.DS_Store

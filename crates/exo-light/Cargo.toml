@@ -1,0 +1,75 @@
+[package]
+name = "exo-light"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Format-dispatching capsule runtime: .cvm1 → crush-vm in-process, .wasm → wasmtime, else subprocess"
+
+[lib]
+name = "exo_light"
+
+[features]
+default = ["wasm", "crush-vm", "av"]
+wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
+crush-vm = ["dep:crush-vm", "dep:cap-std"]
+native-plugins = ["crush-vm?/native-plugins"]
+av = ["dep:pipewire"]
+
+[dependencies]
+# The shared capsule contract: ONE Capability model both backends (wasmtime
+# preopens, crush-vm host caps) derive their enforcement from.
+capsule-contract = { path = "../capsule-contract" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tracing = "0.1"
+
+# WASM backend: fuel-metered sandboxed execution via wasmtime
+wasmtime = { version = "48", optional = true }
+wasmtime-wasi = { version = "48", optional = true }
+
+# CVM1 backend: in-process sandboxed bytecode execution via crush-vm
+# (crates.io; embedders with a path copy `[patch.crates-io]` it — README).
+# default-features = false to avoid unconditionally pulling ONNX Runtime.
+crush-vm = { version = "0.7", optional = true, default-features = false }
+
+# AV broker backend: real audio playback/capture via libpipewire (EXO-192
+# rung 5B). MIT-licensed official bindings maintained by the PipeWire
+# project itself (gitlab.freedesktop.org/pipewire/pipewire-rs). Requires
+# libpipewire dev headers + pkg-config at build time (bindgen via
+# pipewire-sys); no vendored/bundled C code.
+pipewire = { version = "0.10", optional = true }
+
+# `stop()` signals subprocess capsules with SIGTERM, and hw.camera's V4L2
+# backend is hand-rolled on libc::ioctl. Both are Unix-only, so libc is a
+# Unix target dependency rather than riding on the `wasm` feature (which it
+# used to, so `--no-default-features` could not build `stop()`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.186"
+
+# Subprocess sandbox (RUNTIME-1, exo-light#14): landlock / namespaces / cgroup v2
+# from the SAME CapabilitySet. crates.io, public, MIT OR Apache-2.0.
+[target.'cfg(target_os = "linux")'.dependencies]
+zandbox = "0.1.1"
+
+# `FileCap`'s host-filesystem reads and writes open the target relative to
+# the granted directory and refuse any path — `..` or a symlink, dangling or
+# not — that would leave it (`HostFs::{read,write}_beneath`). Same library,
+# same major version, wasmtime-wasi's preopens use, so both backends confine a
+# grant the same way. Not on wasm32: there is no host filesystem there
+# (the browser runner uses `MemFs`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cap-std = { version = "4", optional = true }
+
+# The golden capsule is a CVM1 blob; both examples need the crush-vm backend.
+[[example]]
+name = "build_golden"
+required-features = ["crush-vm"]
+
+[[example]]
+name = "run_golden"
+required-features = ["crush-vm"]
+
+[dev-dependencies]
+tempfile = "3"
