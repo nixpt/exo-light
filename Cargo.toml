@@ -12,4 +12,4 @@ exclude = ["crates/exo-light-web"]
 # member inherits it via `version.workspace = true`; don't hand-edit either
 # side. See CHANGELOG.md for why the baseline is 0.2.0.
 [workspace.package]
-version = "0.4.1"
+version = "0.4.2"

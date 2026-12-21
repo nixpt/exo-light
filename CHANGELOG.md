@@ -8,6 +8,12 @@ don't hand-edit past entries.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-21
+
+- test(sandbox): zero-grant subprocess capsule cannot connect() to a host pathname unix socket
+
+
+
 ## [0.4.1] - 2026-12-02
 
 - Merge pull request #16 from nixpt/agent/neo/SECFIX-1-exolight
